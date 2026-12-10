@@ -90,14 +90,27 @@ def main():
         dn = torch.load('bf16_case_npu.pt')
         dg = torch.load('bf16_case_gpu.pt')
         yn, yg = dn['y_npu'], dg['y_gpu']
-        same = torch.equal(yn.view(torch.uint16), yg.view(torch.uint16))
-        print(f"[compare] NPU vs GPU 逐位一致: {same}")
-        if not same:
-            bad = (yn.view(torch.uint16) != yg.view(torch.uint16)).nonzero()
-            print(f"  差异元素 {bad.shape[0]} 个:")
-            for idx in bad[:8]:
+        nb = yn.view(torch.uint16)
+        gb = yg.view(torch.uint16)
+        bitwise_same = torch.equal(nb, gb)
+        print(f"[compare] NPU vs GPU 逐位一致: {bitwise_same}")
+        if not bitwise_same:
+            bad = (nb != gb).nonzero()
+            nan_payload, numeric = [], []
+            for idx in bad:
                 i = tuple(idx.tolist())
-                print(f"    {i}: npu={yn[i].item()} gpu={yg[i].item()} ref={dn['ref'][i].item()}")
+                a, b = yn[i].item(), yg[i].item()
+                if torch.isnan(torch.tensor(a)) and torch.isnan(torch.tensor(b)):
+                    nan_payload.append(i)
+                else:
+                    numeric.append((i, a, b))
+            print(f"  NaN payload 差异（两侧均为 NaN，语义相等）: {len(nan_payload)} 个: {nan_payload[:12]}")
+            print(f"  真实数值差异: {len(numeric)} 个:")
+            for i, a, b in numeric:
+                print(f"    {i}: npu={a} gpu={b} ref={dn['ref'][i].item()}")
+            r32n, r32g = yn.to(torch.float32), yg.to(torch.float32)
+            sem = torch.isclose(r32n, r32g, rtol=RTOL, atol=ATOL, equal_nan=True)
+            print(f"  NPU vs GPU 语义一致（isclose rtol={RTOL}）: {sem.all().item()}")
 
 
 if __name__ == '__main__':
